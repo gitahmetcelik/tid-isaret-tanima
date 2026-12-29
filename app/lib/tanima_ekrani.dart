@@ -26,6 +26,7 @@ class _TanimaEkraniState extends State<TanimaEkrani> {
   bool _kayitta = false, _bekliyor = false;
   String _hata = '';
   Isaret? _isaret; // kelime modunda son taninan isaret
+  Future<void> _kuyruk = Future.value(); // sürekli modda sırasını bekleyen bölümler
   Parca? _eklenen; // o isaret icin metne eklenen parca (aday secilince degistirilir)
 
   @override
@@ -34,7 +35,7 @@ class _TanimaEkraniState extends State<TanimaEkrani> {
     _abone = olayAkisi.listen((m) {
       if (!mounted) return;
       if (m['segment'] != null) {
-        _sonuc(m['segment'] as Map);
+        _siraya(m['segment'] as Map);
       } else if (m['fps'] != null) {
         setState(() => _istat = m);
       }
@@ -45,6 +46,20 @@ class _TanimaEkraniState extends State<TanimaEkrani> {
   void dispose() {
     _abone?.cancel();
     super.dispose();
+  }
+
+  /// Sürekli modda bir bölüm çözülürken yenisi gelebilir. Sıraya konmazsa kısa olan önce biter ve kelimeler
+  /// metne yanlış sırada eklenir.
+  Future<void> _siraya(Map bolum) => _kuyruk = _kuyruk.then((_) async {
+    try {
+      if (mounted) await _sonuc(bolum);
+    } catch (_) {
+      _hataGoster();
+    }
+  });
+
+  void _hataGoster() {
+    if (mounted) setState(() => _hata = 'Tanıma sırasında bir hata oldu, yeniden deneyin.');
   }
 
   /// Birden cok isaret icerebilen kayit: olasi parcalar modele sorulur, en tutarli dizi secilir.
@@ -130,9 +145,14 @@ class _TanimaEkraniState extends State<TanimaEkrani> {
       _kayitta = false;
       _bekliyor = true;
     });
-    final r = await kontrol.invokeMethod<Map>('record', false);
-    if (r != null && mounted) await _sonuc(r);
-    if (mounted) setState(() => _bekliyor = false);
+    try {
+      final r = await kontrol.invokeMethod<Map>('record', false);
+      if (r != null && mounted) await _sonuc(r);
+    } catch (_) {
+      _hataGoster();
+    } finally {
+      if (mounted) setState(() => _bekliyor = false); // hata olsa da düğme kilitli kalmasın
+    }
   }
 
   void _modSec(bool cumle) => setState(() {

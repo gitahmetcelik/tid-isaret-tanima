@@ -107,7 +107,12 @@ class _GonulluTestiState extends State<GonulluTesti> {
       _kayitta = false;
       _bekliyor = true;
     });
-    final r = await kontrol.invokeMethod<Map>('record', false);
+    Map? r;
+    try {
+      r = await kontrol.invokeMethod<Map>('record', false);
+    } catch (_) {
+      r = null; // aşağıda "Kayıt alınamadı" yazılır, düğme kilitli kalmaz
+    }
     if (!mounted) return;
     setState(() {
       _bekliyor = false;
@@ -279,7 +284,8 @@ class _GonulluTestiState extends State<GonulluTesti> {
                   ),
                 ),
               ),
-              if (son != null && !_kayitta) ...[
+              // Tekrar deneme başarısız olsa da ilk denemesi olan işaretten sonrakine geçilebilir
+              if (_ilk != null && !_kayitta && !_bekliyor && _sayac == 0) ...[
                 const SizedBox(width: 12),
                 Expanded(
                   child: FilledButton.tonalIcon(

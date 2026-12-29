@@ -27,6 +27,9 @@ class Referans {
     final bas = 16 + ((sinif * kareSayisi + kare) * boyut) * 2;
     return List.generate(boyut, (i) => b.getInt16(bas + 2 * i, Endian.little) / 1000.0);
   }
+
+  /// İşaretin bütün kareleri.
+  static List<List<double>> hareket(int sinif) => [for (var k = 0; k < kareSayisi; k++) kare(sinif, k)];
 }
 
 // MediaPipe el iskeleti baglantilari (21 nokta)
@@ -82,40 +85,54 @@ class IskeletCizici extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(IskeletCizici old) => old.v != v || old.cevir != cevir;
+  bool shouldRepaint(IskeletCizici old) => old.v != v || old.cevir != cevir || old.govde != govde || old.el1 != el1 || old.el2 != el2;
 }
 
-/// Bir isaretin ornek hareketini dongu halinde oynatir (2 sn hareket + 0,6 sn bekleme).
-class IskeletAnimasyonu extends StatefulWidget {
-  final int sinif;
-  final bool cevir; // false: ayna goruntusu (ham veri), true: karsidan bakar gibi
-  final double hiz;
+/// Verilen kareleri saniyede [kareHizi] kareyle, aralarda kısa bir beklemeyle sürekli oynatır.
+class HareketOynatici extends StatefulWidget {
+  static const kareHizi = 24.0;
 
-  const IskeletAnimasyonu({super.key, required this.sinif, this.cevir = false, this.hiz = 1.0});
+  final List<List<double>> kareler;
+  final bool cevir; // false: ayna görüntüsü (ham veri), true: karşıdan bakar gibi
+  final double hiz;
+  final ValueNotifier<int>? gosterilen; // o an ekranda olan karenin sırası
+
+  const HareketOynatici({super.key, required this.kareler, this.cevir = false, this.hiz = 1.0, this.gosterilen});
 
   @override
-  State<IskeletAnimasyonu> createState() => _IskeletAnimasyonuState();
+  State<HareketOynatici> createState() => _HareketOynaticiState();
 }
 
-class _IskeletAnimasyonuState extends State<IskeletAnimasyonu> with SingleTickerProviderStateMixin {
-  static const _hareket = 2.0, _bekleme = 0.6;
-  late final AnimationController _c = AnimationController(vsync: this);
+class _HareketOynaticiState extends State<HareketOynatici> with SingleTickerProviderStateMixin {
+  static const _bekleme = 0.6;
+  late final AnimationController _c = AnimationController(vsync: this)..addListener(_bildir);
+
+  double get _hareket => widget.kareler.length / HareketOynatici.kareHizi;
+
+  int get _kare {
+    final t = (_c.value * (_hareket + _bekleme) / _hareket).clamp(0.0, 1.0);
+    return (t * (widget.kareler.length - 1)).round();
+  }
+
+  void _bildir() => widget.gosterilen?.value = _kare;
 
   @override
   void initState() {
     super.initState();
-    _baslat();
+    _sureyiAyarla();
   }
 
-  void _baslat() {
+  void _sureyiAyarla() {
     _c.duration = Duration(milliseconds: ((_hareket + _bekleme) * 1000 / widget.hiz).round());
     _c.repeat();
   }
 
   @override
-  void didUpdateWidget(IskeletAnimasyonu old) {
+  void didUpdateWidget(HareketOynatici old) {
     super.didUpdateWidget(old);
-    if (old.hiz != widget.hiz) _baslat();
+    final yeniHareket = !identical(old.kareler, widget.kareler);
+    if (yeniHareket) _c.value = 0; // yeni işaret ortasından değil başından başlasın
+    if (yeniHareket || old.hiz != widget.hiz) _sureyiAyarla();
   }
 
   @override
@@ -126,24 +143,51 @@ class _IskeletAnimasyonuState extends State<IskeletAnimasyonu> with SingleTicker
 
   @override
   Widget build(BuildContext context) {
-    if (!Referans.hazir) return const Center(child: CircularProgressIndicator());
     final renk = Theme.of(context).colorScheme;
     return AnimatedBuilder(
       animation: _c,
-      builder: (_, _) {
-        final t = (_c.value * (_hareket + _bekleme) / _hareket).clamp(0.0, 1.0);
-        final kare = (t * (Referans.kareSayisi - 1)).round();
-        return CustomPaint(
-          size: Size.infinite,
-          painter: IskeletCizici(
-            Referans.kare(widget.sinif, kare),
-            cevir: widget.cevir,
-            govde: renk.onSurfaceVariant,
-            el1: renk.primary,
-            el2: renk.tertiary,
-          ),
-        );
-      },
+      builder: (_, _) => CustomPaint(
+        size: Size.infinite,
+        painter: IskeletCizici(
+          widget.kareler[_kare],
+          cevir: widget.cevir,
+          govde: renk.onSurfaceVariant,
+          el1: renk.primary,
+          el2: renk.tertiary,
+        ),
+      ),
+    );
+  }
+}
+
+/// Bir işaretin örnek hareketi.
+class IskeletAnimasyonu extends StatefulWidget {
+  final int sinif;
+  final bool cevir;
+  final double hiz;
+
+  const IskeletAnimasyonu({super.key, required this.sinif, this.cevir = false, this.hiz = 1.0});
+
+  @override
+  State<IskeletAnimasyonu> createState() => _IskeletAnimasyonuState();
+}
+
+class _IskeletAnimasyonuState extends State<IskeletAnimasyonu> {
+  List<List<double>>? _kareler;
+
+  @override
+  void didUpdateWidget(IskeletAnimasyonu old) {
+    super.didUpdateWidget(old);
+    if (old.sinif != widget.sinif) _kareler = null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!Referans.hazir) return const Center(child: CircularProgressIndicator());
+    return HareketOynatici(
+      kareler: _kareler ??= Referans.hareket(widget.sinif),
+      cevir: widget.cevir,
+      hiz: widget.hiz,
     );
   }
 }

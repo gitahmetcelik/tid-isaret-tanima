@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'cumle_listesi.dart';
 import 'durum.dart';
 import 'gonullu_testi.dart';
-import 'iskelet.dart';
+import 'hareket_sayfasi.dart';
 
 /// Modelin tanidigi 226 isaret: arama ve her isaretin ornek hareketi.
 class IsaretlerEkrani extends StatefulWidget {
@@ -94,65 +94,6 @@ class _IsaretlerEkraniState extends State<IsaretlerEkrani> {
             const CumleListesi(),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class IsaretDetayi extends StatefulWidget {
-  final int sinif;
-
-  const IsaretDetayi({super.key, required this.sinif});
-
-  @override
-  State<IsaretDetayi> createState() => _IsaretDetayiState();
-}
-
-class _IsaretDetayiState extends State<IsaretDetayi> {
-  bool _ayna = true;
-  bool _yavas = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final tema = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(durum.isaretler[widget.sinif])),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          // Yatay tablette kare alan ekrandan tasmasin diye yukseklik ekranin ~%60'i ile sinirli.
-          Center(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).height * 0.6),
-              child: Card(
-                clipBehavior: Clip.antiAlias,
-                child: AspectRatio(
-                  aspectRatio: 1,
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: IskeletAnimasyonu(sinif: widget.sinif, cevir: !_ayna, hiz: _yavas ? 0.5 : 1.0),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          SwitchListTile(
-            title: const Text('Ayna görüntüsü'),
-            subtitle: const Text('Açıkken hareketi aynaya bakar gibi görürsünüz; taklit etmesi daha kolaydır.'),
-            value: _ayna,
-            onChanged: (v) => setState(() => _ayna = v),
-          ),
-          SwitchListTile(title: const Text('Yavaş oynat'), value: _yavas, onChanged: (v) => setState(() => _yavas = v)),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Text(
-              'Hareket, AUTSL veri setindeki bir işaretçinin kaydından çıkarılan el ve gövde noktalarıdır. '
-              'Renkli çizgiler iki eli, gri çizgiler baş, omuz ve kolları gösterir.',
-              style: tema.textTheme.bodySmall,
-            ),
-          ),
-        ],
       ),
     );
   }

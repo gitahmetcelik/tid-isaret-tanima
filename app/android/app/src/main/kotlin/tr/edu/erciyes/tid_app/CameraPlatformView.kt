@@ -106,6 +106,7 @@ class CameraPlatformView(
     /** Arka/on kamera degistir. Analiz goruntusu aynalanmaz (AUTSL videolari gibi); yalnizca kaplama onizlemeyle hizalanir. */
     fun setFront(f: Boolean) {
         front = f
+        synchronized(recLock) { tracker.reset() }  // iki kameranin kareleri ayni bolumde karismasin
         ContextCompat.getMainExecutor(context).execute { bind() }
     }
 
@@ -233,7 +234,7 @@ class CameraPlatformView(
     /**
      * Gonullu testi: son kaydedilen hareketi (yalnizca nokta koordinatlari, goruntu yok) ve tahmini
      * JSON olarak uygulamanin dosya klasorune yazar. Bilgisayara almak icin:
-     *   adb pull /sdcard/Android/data/tr.edu.erciyes.tid_app/files/gonullu_testi
+     *   adb pull /sdcard/Android/data/tr.edu.erciyes.tid_app.deneme/files/gonullu_testi
      * Python tarafinda ml/live_analysis.py okur.
      */
     fun saveLast(info: Map<*, *>, result: MethodChannel.Result) {

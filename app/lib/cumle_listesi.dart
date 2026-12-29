@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 
 import 'durum.dart';
-import 'isaretler_ekrani.dart';
+import 'hareket_sayfasi.dart';
+import 'iskelet.dart';
 import 'kalip.dart';
 
-/// Cumle modunun kurabildigi butun cumleler; dokununca hangi isaretlerden olustugu gorunur.
+/// Cümle modunun kurabildiği bütün cümleler; dokununca işaretleri görünür, cümle ya da tek işaret izlenebilir.
 class CumleListesi extends StatefulWidget {
   const CumleListesi({super.key});
 
@@ -54,6 +55,13 @@ class _CumleListesiState extends State<CumleListesi> {
                     Wrap(
                       spacing: 8,
                       children: [
+                        if (c.isaretler.length > 1 && Referans.hazir)
+                          ActionChip(
+                            avatar: const Icon(Icons.playlist_play, size: 18),
+                            label: const Text('Cümleyi izle'),
+                            onPressed: () =>
+                                Navigator.of(context).push(MaterialPageRoute(builder: (_) => CumleDetayi(cumle: c))),
+                          ),
                         for (final i in c.isaretler)
                           ActionChip(
                             avatar: const Icon(Icons.play_circle_outline, size: 18),

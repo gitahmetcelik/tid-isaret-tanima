@@ -1,17 +1,28 @@
-# tid_app
+# TİD Deneme (Android uygulaması)
 
-A new Flutter project.
+Telefon kamerasından Türk İşaret Dili kelimelerini ve kısa cümleleri tanıyan uygulama. Arayüz Flutter, kamera ve
+model Kotlin tarafındadır. Görüntü telefondan çıkmaz.
 
-## Getting Started
+## Derleme
 
-This project is a starting point for a Flutter application.
+MediaPipe `.task` dosyaları repoda yoktur; nereden alınacağı [ml/README.md](../ml/README.md) dosyasında yazar.
 
-A few resources to get you started if this is your first Flutter project:
+```bash
+flutter analyze
+flutter test
+flutter build apk --release
+```
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+## Dosyalar
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+| Dosya | İş |
+|---|---|
+| `lib/tanima_ekrani.dart` | Tanı sekmesi: kelime, cümle ve sürekli mod |
+| `lib/durum.dart` | ekranların paylaştığı durum, Kotlin ile konuşan kanallar |
+| `lib/cozucu.dart` | kayıttaki işaretleri ayırıp cümle bulan çözücü (Python karşılığı `ml/cumle/cozucu.py`) |
+| `lib/kalip.dart` | cümle kalıpları (`assets/kaliplar.json`) |
+| `lib/iskelet.dart`, `lib/cumle_hareketi.dart`, `lib/hareket_sayfasi.dart` | örnek hareketi çizme, cümle hareketi kurma, gösterme |
+| `lib/gonullu_testi.dart` | gönüllü testi; kayıtlar bilgisayarda `ml/live_analysis.py` ile incelenir |
+| `CameraPlatformView.kt`, `LandmarkPipeline.kt` | kamera, el ve gövde noktaları, kayıt |
+| `SignClassifier.kt` | ön işleme ve model |
+| `SegmentTracker.kt`, `OtoBitis.kt` | sürekli modda bölütleme, gönüllü testinde kaydın kendiliğinden bitmesi |
