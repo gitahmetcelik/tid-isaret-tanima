@@ -1,6 +1,7 @@
 # Kurulum (Windows, PowerShell)
 
-Repo private. Önce GitHub kullanıcı adınızı Ahmet'e iletin, davet gelince kabul edin.
+Repo herkese açık; indirmek için izin gerekmez, dal gönderebilmek için Ahmet'ten yazma izni isteyin. Herkese açık olduğu
+için veri setini, nokta dosyalarını ve kişisel bilgileri **asla** göndermeyin.
 
 ## 1. Git kimliği (log'da kim ne yaptı görünsün diye şart)
 
@@ -40,8 +41,6 @@ Kontrol (GPU görünmeli):
 ```bash
 ml/.venv/Scripts/python.exe -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.get_device_name(0))"
 ```
-
-Küpel: `nvidia-smi` çıktısını (GPU modeli ve VRAM) Ahmet'e gönder.
 
 ## 4. MediaPipe modelleri
 
@@ -92,10 +91,3 @@ Beklenen: 10 sınıfta doğrulama ~%95, test ~%94 (Ahmet'in makinesinde).
 - Dalı itin, GitHub'da Pull Request açın, bir kişi onaylasın.
 - Büyük dosyalar (video, `.npz`, `.pth`) repoya girmez.
 - Her cuma `docs/worklog/<ad>.md` dosyasına 5 satır: ne yaptım, ne bloklu.
-
-## 8. İlk görevler
-
-| Kim | Görev |
-|---|---|
-| Mustafa Küpel | Kurulumu bitir, `nvidia-smi` gönder. Tüm veri nokta çıkarımı Ahmet'in makinesinde sürüyor; senin makinen eğitim için (RTX 5060) kullanılacak. 10 sınıflık denemeyi çalıştır, sonucu `docs/worklog/` içine yaz. |
-| Mustafa Göktepe | Kurulumu bitir, 10 sınıflık denemeyi çalıştır. `ml/train_gru.py` üzerinde Transformer / 1B-CNN modelini ekleme çalışmasını başlat (`ip3-transformer` dalı). |

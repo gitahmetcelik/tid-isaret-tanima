@@ -1,78 +1,248 @@
-"""SON TEST (AUTSL test kumesi, egitimde olmayan 6 kisi). Ayarlar onceden val ile secildi; burada hicbir sey secilmez.
-    python ml/cumle/son_test.py hazirla            test girdileri ve benzetim cumleleri (bir kez)
+"""Son test: AUTSL test kümesi, eğitimde olmayan 6 kişi. Ayarlar önceden val ile seçildi, burada hiçbir şey seçilmez.
+
+    python ml/cumle/son_test.py hazirla            test girdileri ve benzetim cümleleri (bir kez)
     python ml/cumle/son_test.py torch <ad> ...     checkpoints/<ad>.pt tahminleri
-    python ml/cumle/son_test.py tahmin <ad>=<yol>  .tflite tahminleri (TensorFlow ortami)
+    python ml/cumle/son_test.py tahmin <ad>=<yol>  .tflite tahminleri (TensorFlow ortamı)
     python ml/cumle/son_test.py olc test -2.8 <ad> ...   SONUC.md + SONUC.json
+
+Ara dosyalar cikti/ altındadır. Girdi adları <yöntem>_<küme>_<koşul> biçimindedir; yöntemler:
+    eski    0,6 sn beklemeyle ayırma (önceki uygulama)
+    coz     cümle çözücü            ek      eşit aralıklı ek kesimlerle çözücü
+    kelime  önce bölütleme, sonra kalıpsız çözücü (sürekli kelime modu)
+Küme V kalıba uyan, D kalıp dışı dizilerdir.
 """
-import sys, pickle, json, numpy as np
+import json
+import pickle
+import sys
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
-K=Path(__file__).resolve().parents[2]; C=K/'cikti'; C.mkdir(exist_ok=True); is_=sys.argv[1]
-if is_=='tahmin':
-    import tensorflow as tf; from concurrent.futures import ThreadPoolExecutor
-    G=dict(np.load(C/'son_girdi.npz'))
-    for a in sys.argv[2:]:
-        ad,yol=a.split('=',1); blob=Path(yol).read_bytes(); P={}
-        def kos(X):
-            it=tf.lite.Interpreter(model_content=blob,num_threads=1); it.allocate_tensors(); i,o=it.get_input_details()[0]['index'],it.get_output_details()[0]['index']; z=[]
-            for x in X: it.set_tensor(i,x[None]); it.invoke(); z.append(it.get_tensor(o)[0].copy())
-            return np.array(z,float)
-        for k in G:
-            if k in ('y','ad'): continue
-            with ThreadPoolExecutor(6) as p: z=np.concatenate(list(p.map(kos,[q for q in np.array_split(G[k],24) if len(q)])))
-            z=np.exp(z-z.max(1,keepdims=True)); P[k]=(z/z.sum(1,keepdims=True))[:,:226]
-        pickle.dump(P,open(C/f'son_P_{ad}.pkl','wb')); print(ad,{k:v.shape for k,v in P.items()},flush=True)
-    sys.exit()
-if is_=='torch':
-    import egitim; G=dict(np.load(C/'son_girdi.npz'))
-    for ad in sys.argv[2:]:
-        m=egitim.yukle_model(ad); pickle.dump({k:egitim.tahmin_tam(m,G[k]).astype(float) for k in G if k not in ('y','ad')},open(C/f'son_P_{ad}.pkl','wb')); print('tahmin bitti:',ad,flush=True)
-    sys.exit()
-import akis, cozucu, akis_uret as o, esik as r14, kelime_akis as k19, dayaniklilik as k21
-from concurrent.futures import ProcessPoolExecutor
-AY={**cozucu.AYAR,**r14.AY['tepe']}; AE={**AY,'uzun':1.5,'ara':.6}
-def hz(a):
-    tur,S,k=a
-    if k!='asil': return k21.hz((k,S,AY))[1] if tur=='coz' else None
-    if tur in ('coz','ek'): return cozucu.hazirla(S,AY if tur=='coz' else AE)
-    X=[];B=[]
-    for s,v,t in S:
-        z=[]
-        for a_,b_ in akis.ayir(v,t,**({} if tur=='eski' else dict(bosluk=.6,enaz=8))):
-            w,u=v[a_:b_],t[a_:b_]
-            if tur=='eski': z.append(len(X)); X.append(akis.girdi(w)); continue
-            n,P,bos=cozucu.parcalar(w,u,AY); z.append((n,P,bos,len(X))); X+=[akis.girdi(w[x:y]) for _,_,x,y,_ in P]
-        B.append(z)
-    return np.stack(X),B
-if __name__=='__main__':
-    kume=sys.argv[2] if len(sys.argv)>2 else 'test'
-    if is_=='hazirla':
-        V,D=o.akislar(kume),o.akislar(kume,disi=True); IS=[(t,g,k) for k in V for t,g in (('eski','V'),('coz','V'),('ek','V'),('eski','D'),('coz','D'),('ek','D'),('kelime','D'))]
-        with ProcessPoolExecutor(3) as p: R=list(p.map(hz,[(t,(V if g=='V' else D)[k],'asil') for t,g,k in IS]))
-        d=dict(np.load(K/f'data/onbellek/{kume}.npz')); S=dict(np.load(K/'data/onbellek/sozluk.npz')); oo=(S['y']>=226)&(S['y']%2==1)
-        G={f'{t}_{g}_{k}':x for (t,g,k),(x,_) in zip(IS,R)}; np.savez(C/'son_girdi.npz',**G,sabit=d['sabit'],ayna=d['ayna'],karma=d['karma'],oov=S['sabit'][oo],y=d['y'],ad=d['ad'])
-        pickle.dump((V,D,{f'{t}_{g}_{k}':b for (t,g,k),(_,b) in zip(IS,R)}),open(C/'son_bilgi.pkl','wb')); print({k:len(v) for k,v in G.items()})
+
+import numpy as np
+
+K = Path(__file__).resolve().parents[2]
+CIKTI = K / "cikti"
+KELIME_ESIGI = .6
+GIRDI_OLMAYAN = ("y", "ad")  # son_girdi.npz'de model girdisi olmayan diziler
+
+TEK_KELIME_BASLIK = dict(sabit="doğruluk", ayna="ayna görüntü", karma="zor koşul",
+                         bilinmeyeni_kelime_sanma="bilmediğini kelime sanma")
+CUMLE_BASLIK = dict(yeni_cumle="doğru", yeni_yanlis="yanlış cümle", yeni_uydurma="kalıp dışından cümle uydurma",
+                    yeni_kelime="kelime dizisi doğru")
+
+
+def girdileri_oku():
+    d = dict(np.load(CIKTI / "son_girdi.npz"))
+    return {ad: x for ad, x in d.items() if ad not in GIRDI_OLMAYAN}
+
+
+def tahmin_yaz(ad, P):
+    with open(CIKTI / f"son_P_{ad}.pkl", "wb") as f:
+        pickle.dump(P, f)
+
+
+def tflite_tahmin(tanimlar):
+    import tensorflow as tf
+
+    def calistir(model, girdiler):
+        yorumlayici = tf.lite.Interpreter(model_content=model, num_threads=1)
+        yorumlayici.allocate_tensors()
+        giris = yorumlayici.get_input_details()[0]["index"]
+        cikis = yorumlayici.get_output_details()[0]["index"]
+        logitler = []
+        for x in girdiler:
+            yorumlayici.set_tensor(giris, x[None])
+            yorumlayici.invoke()
+            logitler.append(yorumlayici.get_tensor(cikis)[0].copy())
+        return np.array(logitler, float)
+
+    girdi_kumeleri = girdileri_oku()
+    for tanim in tanimlar:
+        ad, yol = tanim.split("=", 1)
+        model = Path(yol).read_bytes()
+        P = {}
+        for kume, girdiler in girdi_kumeleri.items():
+            dilimler = [d for d in np.array_split(girdiler, 24) if len(d)]
+            with ThreadPoolExecutor(6) as p:
+                z = np.concatenate(list(p.map(lambda d: calistir(model, d), dilimler)))
+            z = np.exp(z - z.max(1, keepdims=True))
+            P[kume] = (z / z.sum(1, keepdims=True))[:, :226]
+        tahmin_yaz(ad, P)
+        print(ad, {kume: p.shape for kume, p in P.items()}, flush=True)
+
+
+def torch_tahmin(adlar):
+    import egitim
+    girdi_kumeleri = girdileri_oku()
+    for ad in adlar:
+        model = egitim.yukle_model(ad)
+        tahmin_yaz(ad, {kume: egitim.tahmin_tam(model, x).astype(float) for kume, x in girdi_kumeleri.items()})
+        print("tahmin bitti:", ad, flush=True)
+
+
+def _hazirla(is_tanimi):
+    """Bir yöntemin model girdileri ve sonucu yeniden birleştirmek için gereken bilgi."""
+    import akis
+    import cozucu
+    yontem, akislar = is_tanimi
+    if yontem == "coz":
+        return cozucu.hazirla(akislar, cozucu.SECILEN)
+    if yontem == "ek":
+        return cozucu.hazirla(akislar, cozucu.EK_KESIMLI)
+    girdiler, bilgi = [], []
+    for _, v, t in akislar:
+        bolumler = []
+        for bas, son in akis.bolumlere_ayir(v, t, en_az=12 if yontem == "eski" else 8):
+            v2, t2 = v[bas:son], t[bas:son]
+            if yontem == "eski":
+                bolumler.append(len(girdiler))
+                girdiler.append(akis.model_girdisi(v2))
+            else:
+                n, adaylar, sureler = cozucu.parcalar(v2, t2)
+                bolumler.append((n, adaylar, sureler, len(girdiler)))
+                girdiler += [akis.model_girdisi(v2[a:b]) for _, _, a, b, _ in adaylar]
+        bilgi.append(bolumler)
+    return np.stack(girdiler), bilgi
+
+
+def hazirla(kume):
+    import akis_uret
+    kalipli, kalip_disi = akis_uret.akislar(kume), akis_uret.akislar(kume, disi=True)
+    akislar = {"V": kalipli, "D": kalip_disi}
+    yontemler = [("eski", "V"), ("coz", "V"), ("ek", "V"), ("eski", "D"), ("coz", "D"), ("ek", "D"), ("kelime", "D")]
+    adlar = [(yontem, tur, kosul) for kosul in kalipli for yontem, tur in yontemler]
+    with ProcessPoolExecutor(3) as p:
+        hazir = list(p.map(_hazirla, [(yontem, akislar[tur][kosul]) for yontem, tur, kosul in adlar]))
+    girdiler = {"_".join(ad): x for ad, (x, _) in zip(adlar, hazir)}
+    bilgi = {"_".join(ad): b for ad, (_, b) in zip(adlar, hazir)}
+
+    d = dict(np.load(K / f"data/onbellek/{kume}.npz"))
+    sozluk = dict(np.load(K / "data/onbellek/sozluk.npz"))
+    bilinmeyen = (sozluk["y"] >= 226) & (sozluk["y"] % 2 == 1)  # eğitimde görülmeyen, 226 kelime dışı işaretler
+    girdiler.update(sabit=d["sabit"], ayna=d["ayna"], karma=d["karma"], oov=sozluk["sabit"][bilinmeyen])
+    np.savez(CIKTI / "son_girdi.npz", **girdiler, y=d["y"], ad=d["ad"])
+    with open(CIKTI / "son_bilgi.pkl", "wb") as f:
+        pickle.dump((kalipli, kalip_disi, bilgi), f)
+    print({ad: len(x) for ad, x in girdiler.items()})
+
+
+def yuzde(x, basamak=1):
+    return round(100 * float(np.mean(x)), basamak)
+
+
+def tek_kelime_olc(P, y):
+    s = {kume: yuzde(P[kume].argmax(1) == y, 2) for kume in ("sabit", "ayna", "karma")}
+    kabul = P["sabit"].max(1) >= KELIME_ESIGI
+    s["kabul_.6"] = yuzde(kabul)
+    s["kabulde_dogru"] = yuzde((P["sabit"].argmax(1) == y)[kabul])
+    s["bilinmeyeni_kelime_sanma"] = yuzde(P["oov"].max(1) >= KELIME_ESIGI)
+    return s
+
+
+def _iki_asamali(akislar, tur, kosul, bilgi, P, esik):
+    """Uygulamadaki gibi: ilk çözüm eşiği geçmezse ek kesimli çözüm de denenir, puanı yüksek olan alınır."""
+    import cozucu
+    coz, ek = f"coz_{tur}_{kosul}", f"ek_{tur}_{kosul}"
+    dogru1, puan1 = cozucu.olc(akislar, bilgi[coz], P[coz], cozucu.SECILEN)
+    dogru2, puan2 = cozucu.olc(akislar, bilgi[ek], P[ek], cozucu.EK_KESIMLI)
+    ilki = (puan1 >= esik) | (puan1 >= puan2)
+    return np.where(ilki, dogru1, dogru2), np.where(ilki, puan1, puan2)
+
+
+def kosul_olc(kosul, kalipli, kalip_disi, bilgi, P, esik):
+    import akis
+    import cozucu
+    from kelime_akis import kelime_dizisi
+
+    def beklemeyle(tur):
+        """Akış başına, bekleme süresine göre ayrılmış işaretlerin olasılıkları."""
+        ad = f"eski_{tur}_{kosul}"
+        return [P[ad][b] if len(b) else np.zeros((0, 226)) for b in bilgi[ad]]
+
+    kalipli_P, disi_P = beklemeyle("V"), beklemeyle("D")
+    kurulan = [akis.kaliba_uydur(p) for p in kalipli_P]
+    eski_dogru = [k is not None and akis.CUMLE[k] == akis.CUMLE[tuple(gercek)]
+                  for k, (gercek, _, _) in zip(kurulan, kalipli)]
+    eski_yanlis = [k is not None and not dogru for k, dogru in zip(kurulan, eski_dogru)]
+
+    dogru, puan = _iki_asamali(kalipli, "V", kosul, bilgi, P, esik)
+    _, disi_puan = _iki_asamali(kalip_disi, "D", kosul, bilgi, P, esik)
+
+    kelime_ad = f"kelime_D_{kosul}"
+    diziler = []
+    for bolumler in bilgi[kelime_ad]:
+        dizi = []
+        for n, adaylar, sureler, bas in bolumler:
+            log_p = np.log(P[kelime_ad][bas:bas + len(adaylar)] + 1e-4)
+            dizi += kelime_dizisi(n, adaylar, sureler, log_p, cozucu.SECILEN)
+        diziler.append(dizi)
+    gercek_diziler = [list(gercek) for gercek, _, _ in kalip_disi]
+
+    return dict(
+        eski_cumle=yuzde(eski_dogru),
+        eski_yanlis=yuzde(eski_yanlis),
+        eski_uydurma=yuzde([akis.kaliba_uydur(p) is not None for p in disi_P]),
+        yeni_cumle=yuzde(dogru & (puan >= esik)),
+        yeni_yanlis=yuzde(~dogru & (puan >= esik)),
+        yeni_uydurma=yuzde(disi_puan >= esik),
+        eski_kelime=yuzde([g == [int(k) for k in p.argmax(1)] for g, p in zip(gercek_diziler, disi_P)]),
+        yeni_kelime=yuzde([g == dizi for g, dizi in zip(gercek_diziler, diziler)]),
+    )
+
+
+def _tablo(basliklar, satirlar):
+    yaz = lambda hucreler: "| " + " | ".join(map(str, hucreler)) + " |"
+    return [yaz(basliklar), "|" + "---|" * len(basliklar), *map(yaz, satirlar)]
+
+
+def rapor_yaz(sonuclar, kosullar):
+    """SONUC.json yalnızca bu modelleri, SONUC.md uygulamadaki modelin sonucunu da (referans.json) içerir."""
+    (K / "SONUC.json").write_text(json.dumps(sonuclar, indent=1), encoding="utf-8")
+    referans = K / "ml/cumle/referans.json"
+    hepsi = {**(json.loads(referans.read_text(encoding="utf-8")) if referans.exists() else {}), **sonuclar}
+    satirlar = [
+        "# Test sonucu (%)", "",
+        "AUTSL test, eğitimde olmayan 6 kişi. Cümleler test kliplerinin birleştirilmesiyle kuruldu, "
+        "gerçek kesintisiz işaretleme değildir.", "",
+        *_tablo(["model", *TEK_KELIME_BASLIK.values()],
+                [[ad, *(s[k] for k in TEK_KELIME_BASLIK)] for ad, s in hepsi.items()]), "",
+        *_tablo(["model", "akış", *CUMLE_BASLIK.values()],
+                [[ad, kosul, *(s[kosul][k] for k in CUMLE_BASLIK)] for ad, s in hepsi.items() for kosul in kosullar]),
+    ]
+    (K / "SONUC.md").write_text("\n".join(satirlar) + "\n", encoding="utf-8")
+    print("SONUC.md yazildi")
+
+
+def olc(esik, adlar):
+    with open(CIKTI / "son_bilgi.pkl", "rb") as f:
+        kalipli, kalip_disi, bilgi = pickle.load(f)
+    y = np.load(CIKTI / "son_girdi.npz")["y"]
+    sonuclar = {}
+    for ad in adlar:
+        with open(CIKTI / f"son_P_{ad}.pkl", "rb") as f:
+            P = pickle.load(f)
+        s = tek_kelime_olc(P, y)
+        print("==", ad, s)
+        for kosul in kalipli:
+            s[kosul] = kosul_olc(kosul, kalipli[kosul], kalip_disi[kosul], bilgi, P, esik)
+            print(f"   {kosul:13}", s[kosul], flush=True)
+        sonuclar[ad] = s
+    rapor_yaz(sonuclar, list(kalipli))
+
+
+def main():
+    CIKTI.mkdir(exist_ok=True)
+    adim, *ek = sys.argv[1:] or [""]
+    if adim == "hazirla":
+        hazirla(ek[0] if ek else "test")
+    elif adim == "torch":
+        torch_tahmin(ek)
+    elif adim == "tahmin":
+        tflite_tahmin(ek)
+    elif adim == "olc":
+        olc(float(ek[1]), ek[2:])  # ek[0] küme adıdır; ölçülecek küme hazirla'da belirlenir
     else:
-        V,D,B=pickle.load(open(C/'son_bilgi.pkl','rb')); G=np.load(C/'son_girdi.npz'); y=G['y']; SO={}; E=float(sys.argv[3])
-        for ad in sys.argv[4:]:
-            P=pickle.load(open(C/f'son_P_{ad}.pkl','rb')); s={k:round(100*(P[k].argmax(1)==y).mean(),2) for k in ('sabit','ayna','karma')}; g=P['sabit'].max(1)
-            s['kabul_.6']=round(100*(g>=.6).mean(),1); s['kabulde_dogru']=round(100*(P['sabit'].argmax(1)==y)[g>=.6].mean(),1); s['bilinmeyeni_kelime_sanma']=round(100*(P['oov'].max(1)>=.6).mean(),1)
-            for k in V:
-                def iki(S_,g_):
-                    (_,d1,p1),(_,d2,p2)=[cozucu.olc(S_,B[f'{u}_{g_}_{k}'],P[f'{u}_{g_}_{k}'],a) for u,a in (('coz',AY),('ek',AE))]
-                    g=(p1>=E)|(p1>=p2); return np.where(g,d1,d2),np.where(g,p1,p2)
-                def eski(g_):
-                    S=(V if g_=='V' else D)[k]; Q=P[f'eski_{g_}_{k}']; return S,[Q[z] if len(z) else np.zeros((0,226)) for z in B[f'eski_{g_}_{k}']]
-                S,q=eski('V'); c=[akis.coz(x) if len(x) else None for x in q]; ok=[x is not None and akis.CUMLE[x]==akis.CUMLE[tuple(a[0])] for x,a in zip(c,S)]
-                S2,q2=eski('D'); u=[akis.coz(x) is not None if len(x) else False for x in q2]; kel=[list(a[0])==[int(z) for z in x.argmax(1)] if len(x) else False for x,a in zip(q2,S2)]
-                d,p=iki(V[k],'V'); _,r=iki(D[k],'D'); Q=P[f'kelime_D_{k}']
-                h=[sum((k19.yol(n,pr,bos,np.log(Q[b:b+len(pr)]+1e-4),AY) for n,pr,bos,b in z),[]) for z in B[f'kelime_D_{k}']]
-                f=lambda x: round(100*float(np.mean(x)),1)
-                s[k]=dict(eski_cumle=f(ok),eski_yanlis=f([x is not None and not b for x,b in zip(c,ok)]),eski_uydurma=f(u),yeni_cumle=f(d&(p>=E)),yeni_yanlis=f(~d&(p>=E)),yeni_uydurma=f(r>=E),eski_kelime=f(kel),yeni_kelime=f([list(a[0])==x for x,a in zip(h,D[k])]))
-            SO[ad]=s; print('==',ad,{a:b for a,b in s.items() if not isinstance(b,dict)}); [print(f"   {k:13}",s[k]) for k in V]
-        json.dump(SO,open(K/'SONUC.json','w'),indent=1,default=float)
-        ref=K/'ml/cumle/referans.json'; T={**(json.loads(ref.read_text(encoding='utf-8')) if ref.exists() else {}),**SO}
-        TEK=dict(sabit='doğruluk',ayna='ayna görüntü',karma='zor koşul',bilinmeyeni_kelime_sanma='bilmediğini kelime sanma'); CU=dict(yeni_cumle='doğru',yeni_yanlis='yanlış cümle',yeni_uydurma='kalıp dışından cümle uydurma',yeni_kelime='kelime dizisi doğru')
-        m=['# Test sonucu (%)','','AUTSL test, eğitimde olmayan 6 kişi. Cümleler test kliplerinin birleştirilmesiyle kuruldu, gerçek kesintisiz işaretleme değildir.','','| model | '+' | '.join(TEK.values())+' |','|---'*(len(TEK)+1)+'|']
-        m+=[f'| {a} | '+' | '.join(str(s[k]) for k in TEK)+' |' for a,s in T.items()]+['','| model | akış | '+' | '.join(CU.values())+' |','|---'*(len(CU)+2)+'|']
-        m+=[f'| {a} | {k} | '+' | '.join(str(s[k][c]) for c in CU)+' |' for a,s in T.items() for k in V]
-        (K/'SONUC.md').write_text('\n'.join(m)+'\n',encoding='utf-8'); print('SONUC.md yazildi')
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

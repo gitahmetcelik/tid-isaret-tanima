@@ -1,38 +1,91 @@
-"""Egitim icin akis parcalari (30 FPS): olumlu = akistaki isaretin gevsek siniri, olumsuz (226) = birden cok/yarim/arada kalan."""
-import sys, numpy as np, akis
+"""Eğitim için akış parçaları (30 FPS): data/onbellek/akis_train.npz ve akis_val.npz
+
+    python ml/cumle/parca_veri.py
+
+Olumlu örnek, art arda yapılan işaretlerden birinin gevşek sınırlarla kesilmişidir. Olumsuz örnek (226, "tek bir
+işaret değil") birden çok işareti, bir işaretin yarısını ya da iki işaretin arasını kapsar.
+"""
 from concurrent.futures import ProcessPoolExecutor
+
+import numpy as np
+
+import akis
+
 RED = 226
-def is_(a):
-    kume, no, n = a; d = akis.Veri(kume); r = np.random.default_rng([7, no, len(kume)]); X, Y = [], []
-    ks = sorted(set(d.kisi)); ix = {k: np.where(d.kisi == k)[0] for k in ks}
-    et = {}
-    while len(X) < n:
-        c = r.choice(ix[r.choice(ks)], r.choice([2, 3])); akici = r.random() < .5; parca = []; yer = []; L = 0; onceki = None; kotu = False
-        for q, i in enumerate(c):
-            k = d.klip(i); e = np.where(akis.etkin(k))[0]
-            if len(e) < 8: kotu = True; break
-            a, b = (e[0], e[-1] + 1)
-            if akici: s0, s1 = (max(a - r.integers(0, 4), 0) if q else 0), (min(b + r.integers(0, 4), len(k)) if q + 1 < len(c) else len(k)); k = k[s0:s1]; a -= s0; b -= s0
-            if onceki is not None:
-                m = int(30 * (r.uniform(.12, .5) if akici else r.uniform(0, .8))); w = np.linspace(0, 1, m + 2)[1:-1, None]; g = w if akici else np.clip((w - .3) / .4, 0, 1)
-                z = onceki * (1 - g) + k[0] * g; z[:, 98:] = np.where(w < .5, onceki[98:], k[0][98:]); z[:, :42] *= z[:, 98:99]; z[:, 42:84] *= z[:, 99:]; parca.append(z.astype(np.float32)); L += m
-            yer.append((L + a, L + b, int(d.y[i]))); parca.append(k); L += len(k); onceki = k[-1]
-        if kotu: continue
-        v = np.concatenate(parca)
-        def ekle(a, b, y):
-            a, b = max(int(a), 0), min(int(b), len(v))
-            if b - a >= 8: X.append(v[a:b].astype(np.float16)); Y.append(y)
-        for a, b, y in yer:
-            ekle(a - r.integers(-2, 13), b + r.integers(-2, 13), y)
-        for (a, b, _), (p, q, _) in zip(yer, yer[1:]):
-            u = r.random(); A, B = b - a, q - p
-            if u < .55: ekle(a + r.uniform(-.2, .35) * A, q - r.uniform(-.2, .35) * B, RED)
-            elif u < .85: ekle(a + r.uniform(.55, .9) * A, p + r.uniform(.1, .45) * B, RED)
-            else:
-                s = r.uniform(.2, .45) * A; o = r.choice([a, b - s]); ekle(o, o + s, RED)
+EN_AZ_KARE = 8
+
+
+def _birlestir(d, secilen, akici, r):
+    """Klipleri geçişlerle uç uca ekler: (kareler, [(işaretin başı, sonu, kelime)]). Eli hiç kalkmayan klip varsa None."""
+    parcalar, yerler, uzunluk, onceki = [], [], 0, None
+    for sira, i in enumerate(secilen):
+        klip = d.klip(i)
+        ust = np.where(akis.el_yukarida(klip))[0]
+        if len(ust) < 8:
+            return None
+        bas, son = ust[0], ust[-1] + 1
+        if akici:  # iç uçlardaki dinlenme kesilir
+            sol = max(bas - r.integers(0, 4), 0) if sira else 0
+            sag = min(son + r.integers(0, 4), len(klip)) if sira + 1 < len(secilen) else len(klip)
+            klip, bas, son = klip[sol:sag], bas - sol, son - sol
+        if onceki is not None:
+            n = int(akis.VIDEO_FPS * (r.uniform(.12, .5) if akici else r.uniform(0, .8)))
+            parcalar.append(akis.gecis(onceki, klip[0], n, yumusak=not akici))
+            uzunluk += n
+        yerler.append((uzunluk + bas, uzunluk + son, int(d.y[i])))
+        parcalar.append(klip)
+        uzunluk += len(klip)
+        onceki = klip[-1]
+    return np.concatenate(parcalar), yerler
+
+
+def _kesitler(yerler, r):
+    """Kesilecek parçalar: (başlangıç, bitiş, etiket)."""
+    for bas, son, kelime in yerler:
+        yield bas - r.integers(-2, 13), son + r.integers(-2, 13), kelime
+    for (a, b, _), (p, q, _) in zip(yerler, yerler[1:]):
+        tur = r.random()
+        ilk, ikinci = b - a, q - p
+        if tur < .55:  # iki işaret birden
+            yield a + r.uniform(-.2, .35) * ilk, q - r.uniform(-.2, .35) * ikinci, RED
+        elif tur < .85:  # birinin sonu ile ötekinin başı
+            yield a + r.uniform(.55, .9) * ilk, p + r.uniform(.1, .45) * ikinci, RED
+        else:  # tek işaretin küçük bir ucu
+            sure = r.uniform(.2, .45) * ilk
+            bas = r.choice([a, b - sure])
+            yield bas, bas + sure, RED
+
+
+def _uret(is_tanimi):
+    kume, no, adet = is_tanimi
+    d = akis.Veri(kume)
+    r = np.random.default_rng([7, no, len(kume)])
+    kisiler = sorted(set(d.kisi))
+    klipleri = {k: np.where(d.kisi == k)[0] for k in kisiler}
+    X, Y = [], []
+    while len(X) < adet:
+        secilen = r.choice(klipleri[r.choice(kisiler)], r.choice([2, 3]))
+        akis_ = _birlestir(d, secilen, r.random() < .5, r)
+        if akis_ is None:
+            continue
+        v, yerler = akis_
+        for bas, son, etiket in _kesitler(yerler, r):
+            bas, son = max(int(bas), 0), min(int(son), len(v))
+            if son - bas >= EN_AZ_KARE:
+                X.append(v[bas:son].astype(np.float16))
+                Y.append(etiket)
     return X, Y
+
+
+def kaydet(ad, parcalar):
+    """İş parçacıklarının (X, Y) çıktılarını data/onbellek/<ad>.npz olarak yazar."""
+    X = sum((x for x, _ in parcalar), [])
+    Y = np.array(sum((y for _, y in parcalar), []))
+    np.savez(akis.K / f"data/onbellek/{ad}.npz", x=np.concatenate(X), boy=np.array([len(x) for x in X]), y=Y)
+    print(ad, len(Y), "olumsuz", (Y == RED).sum(), "kare", sum(map(len, X)))
+
+
 if __name__ == "__main__":
-    for kume, n in (("train", 6500), ("val", 1300)):
-        with ProcessPoolExecutor(6) as p: o = list(p.map(is_, [(kume, j, n) for j in range(6)]))
-        X = sum((a for a, _ in o), []); Y = np.array(sum((b for _, b in o), []))
-        np.savez(akis.K / f"data/onbellek/akis_{kume}.npz", x=np.concatenate(X), boy=np.array([len(x) for x in X]), y=Y); print(kume, len(Y), "olumsuz", (Y == RED).sum(), "kare", sum(map(len, X)))
+    for kume, adet in (("train", 6500), ("val", 1300)):
+        with ProcessPoolExecutor(6) as p:
+            kaydet(f"akis_{kume}", list(p.map(_uret, [(kume, no, adet) for no in range(6)])))

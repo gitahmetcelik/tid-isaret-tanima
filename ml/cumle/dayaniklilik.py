@@ -1,22 +1,80 @@
-"""Cozucunun dayanikliligi: kaydin basinda/sonunda dinlenme yoksa, dugmeye basan el gorunurse, isaret yavas/hizli yapilirsa"""
-import numpy as np, akis, cozucu, akis_uret as o, esik as r14, sys
+"""Çözücü zor kayıtlarda ne kadar dayanıyor? Doğrulama kümesinin akışları bozulup yeniden ölçülür.
+
+    python ml/cumle/dayaniklilik.py <model adı> ...
+
+dinlenmesiz: kaydın başında ve sonunda eller inik beklemiyor. dugme: kayıt düğmesine uzanan el görünüyor.
+yavas14 / hizli07: işaretler 1,4 kat yavaş / 0,7 kat sürede yapılıyor.
+Her hücre: doğru cümle / yanlış cümle / uydurma (%).
+"""
+import sys
 from concurrent.futures import ProcessPoolExecutor
-def kisa(s,v,t):
-    e=np.where(akis.etkin(v,1.1))[0]
-    if len(e)<3: return s,v,t
-    a,b=max(e[0]-2,0),min(e[-1]+3,len(v)); return s,v[a:b],t[a:b]
-def dugme(s,v,t,r):
-    v=v.copy()
-    for b in (slice(0,6),slice(len(v)-6,len(v))):
-        q=v[b]; n=len(q); el=r.normal(0,.6,(1,21,2))+np.stack([np.full((n,21),.3),np.repeat(np.linspace(2.2,1.6,n)[:,None],21,1)],-1); q[:,42:84]=el.reshape(n,42); q[:,99]=1
-    return s,v,t
-def hiz(s,v,t,c): return s,v,t*c
-def hz(a):
-    k,S,A=a; r=np.random.default_rng(1); f=dict(asil=lambda *x:x,kisa=kisa,dugme=lambda *x:dugme(*x,r),yavas14=lambda *x:hiz(*x,1.4),hizli07=lambda *x:hiz(*x,.7))[k]; S=[f(*x) for x in S]; return S,cozucu.hazirla(S,A)
-if __name__=='__main__':
-    A={**cozucu.AYAR,**r14.AY['tepe']}; V=o.akislar('val'); D=o.akislar('val',disi=True)
-    is_=[(k,(V if z else D)[c][::4 if z else 3],A) for c in ('normal','akici_bozuk') for k in ('asil','kisa','dugme','yavas14','hizli07') for z in (1,0)]
-    with ProcessPoolExecutor(6) as p: H=list(p.map(hz,is_))
+
+import numpy as np
+
+import akis
+import akis_uret
+import cozucu
+from esik import tahminci, yuzde
+
+ESIK = -2.5
+
+
+def dinlenmesiz(v, t):
+    """Baştaki ve sondaki inik el karelerini atar."""
+    ust = np.where(akis.el_yukarida(v, 1.1))[0]
+    if len(ust) < 3:
+        return v, t
+    bas, son = max(ust[0] - 2, 0), min(ust[-1] + 3, len(v))
+    return v[bas:son], t[bas:son]
+
+
+def dugmeye_uzanan(v, t, r):
+    """İlk ve son 6 kareye, ekrandaki düğmeye uzanan bir el ekler."""
+    v = v.copy()
+    for aralik in (slice(0, 6), slice(len(v) - 6, len(v))):
+        kareler = v[aralik]
+        n = len(kareler)
+        x = np.full((n, 21), .3)
+        y = np.repeat(np.linspace(2.2, 1.6, n)[:, None], 21, 1)
+        el = r.normal(0, .6, (1, 21, 2)) + np.stack([x, y], -1)
+        kareler[:, 42:84] = el.reshape(n, 42)
+        kareler[:, 99] = 1
+    return v, t
+
+
+BOZMALAR = {
+    "asil": lambda v, t, r: (v, t),
+    "dinlenmesiz": lambda v, t, r: dinlenmesiz(v, t),
+    "dugme": dugmeye_uzanan,
+    "yavas14": lambda v, t, r: (v, t * 1.4),
+    "hizli07": lambda v, t, r: (v, t * .7),
+}
+
+
+def _hazirla(is_tanimi):
+    bozma, akislar = is_tanimi
+    r = np.random.default_rng(1)
+    bozuk = [(isaretler, *BOZMALAR[bozma](v, t, r)) for isaretler, v, t in akislar]
+    return bozuk, cozucu.hazirla(bozuk)
+
+
+def main():
+    kalipli, kalip_disi = akis_uret.akislar("val"), akis_uret.akislar("val", disi=True)
+    satirlar = [(kosul, bozma) for kosul in ("normal", "akici_bozuk") for bozma in BOZMALAR]
+    isler = []
+    for kosul, bozma in satirlar:
+        isler += [(bozma, kalipli[kosul][::4]), (bozma, kalip_disi[kosul][::3])]
+    with ProcessPoolExecutor(6) as p:
+        hazir = list(p.map(_hazirla, isler))
     for ad in sys.argv[1:]:
-        f=r14.tahminci(ad); R=[cozucu.olc(S,b,f(X),A)[1:] for S,(X,b) in H]; print('==',ad,'(dogru/yanlis/uydurma, puan>=-2.5)')
-        for i in range(0,len(is_),2): (d,p),(_,q)=R[i],R[i+1]; g=p>=-2.5; print(f"  {'normal' if i<10 else 'akici_bozuk':12}{is_[i][0]:8} {100*(d&g).mean():5.1f}/{100*(~d&g).mean():4.1f}/{100*(q>=-2.5).mean():4.1f}")
+        tahmin = tahminci(ad)
+        sonuc = [cozucu.olc(a, bilgi, tahmin(girdiler)) for a, (girdiler, bilgi) in hazir]
+        print("==", ad, f"(dogru/yanlis/uydurma, puan>={ESIK})")
+        for (kosul, bozma), (dogru, puan), (_, disi_puan) in zip(satirlar, sonuc[::2], sonuc[1::2]):
+            kabul = puan >= ESIK
+            print(f"  {kosul:12}{bozma:12} {yuzde(dogru & kabul):5.1f}/{yuzde(~dogru & kabul):4.1f}"
+                  f"/{yuzde(disi_puan >= ESIK):4.1f}")
+
+
+if __name__ == "__main__":
+    main()

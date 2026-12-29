@@ -1,7 +1,7 @@
 """Gonullu testi kayitlarini (uygulamadaki "Gonullu testi" ekrani) inceler.
 
 Telefondan almak icin:
-    adb pull /sdcard/Android/data/tr.edu.erciyes.tid_app/files/gonullu_testi runs/gonullu_testi
+    adb pull /sdcard/Android/data/tr.edu.erciyes.tid_app.deneme/files/gonullu_testi runs/gonullu_testi
 
 Yapilanlar:
   1. Her kaydi egitimle ayni on islemeden gecirip secilen modellerle yeniden siniflandirir
@@ -73,7 +73,7 @@ def ozellikler(d, genislik):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("klasor", nargs="?", default=str(ROOT / "runs" / "gonullu_testi"))
-    ap.add_argument("--models", default="gru226,cnn_transformer_all_s0")
+    ap.add_argument("--models", default="", help="checkpoints/ altindaki eski modeller; bos: yalnizca telefonun tahmini")
     ap.add_argument("--autsl", type=int, default=400, help="karsilastirma icin AUTSL test orneklerinden kac tane")
     ap.add_argument("--npz", default=str(ROOT / "data" / "canli"))
     a = ap.parse_args()

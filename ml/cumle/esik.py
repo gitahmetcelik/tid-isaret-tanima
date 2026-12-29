@@ -1,26 +1,59 @@
-"""Cozucu: kabul esigi. Dogru cumle / yanlis cumle (kalip akislari) ve kalip disi akislarda uydurma orani."""
-import numpy as np, akis_uret as o, cozucu, akis, sys, time
-def serbest(n,pr,bos,L,A):  # kalip zorlamasi olmadan en iyi yol, isaret basina
-    b={0:(0.,0)}; G={}
-    for q,(i,j,x,y,s) in enumerate(pr): G.setdefault(j,[]).append((i,L[q].max()-A['w']*.5*((np.log(s)-A['mu'])/A['sd'])**2))
-    B=[(0.,0)]+[None]*n
-    for j in range(1,n+1):
-        c=[(B[j-1][0]-A['atla']*bos[j-1],B[j-1][1])]+[(B[i][0]+l,B[i][1]+1) for i,l in G.get(j,[])]; B[j]=max(c)
-    return B[n]
-AY=dict(temel=dict(atla=8.,seviye=(.1,.2,.35,.5,.7)),tepe=dict(atla=8.,w=.25,seviye=(.1,.2,.35,.5,.7),tepe=.05),tepe_ara=dict(atla=8.,seviye=(.1,.2,.35,.5,.7),tepe=.05,ara=.4))
-def hz(a): return cozucu.hazirla(*a)
+"""Çözücü ayarını ve cümle kabul eşiğini doğrulama kümesinde karşılaştırır.
+
+    python ml/cumle/esik.py tepe,tepe_ara <model adı> ...
+
+Ayar adları cozucu.AYARLAR'dadır. Her hücre: doğru cümle / yanlış cümle / kalıp dışı kayıttan uydurulan cümle (%).
+Uygulamadaki kabul eşiği (-2,8) bu ölçümle seçildi.
+"""
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor
+
+import numpy as np
+
+import akis_uret
+import cozucu
+
+ESIKLER = (-2, -2.5, -3, -3.5)
+
+
 def tahminci(ad):
-    import egitim; m=egitim.yukle_model(ad); return lambda X: egitim.tahmin_tam(m,X)
-if __name__=='__main__':
-    from concurrent.futures import ProcessPoolExecutor
-    t0=time.time(); kume='val'; ayar=sys.argv[1].split(','); A,D=o.akislar(kume),o.akislar(kume,disi=True); A={k:v[::3] for k,v in A.items()}; D={k:v[::2] for k,v in D.items()}
-    for an in ayar:
-        a={**cozucu.AYAR,**AY[an]}; is_=[(S[k],a) for S in (A,D) for k in A]
-        with ProcessPoolExecutor(6) as p: H=list(p.map(hz,is_))
-        for ad in sys.argv[2:]:
-            f=tahminci(ad); R=[]
-            for (S,_),(X,b) in zip(is_,H): _,d,p=cozucu.olc(S,b,f(X),a); R.append((d,p))
-            n=len(A); print('==',ad,an,'esiksiz',[round(100*R[i][0].mean(),1) for i in range(n)],'parca',round(np.mean([len(x[0])/len(x[1]) for x in H]),1),f"{time.time()-t0:.0f}sn")
-            for q in (-2,-2.5,-3,-3.5):
-                print(f"  puan>={q:5}",' | '.join(f"{k} {100*(R[i][0]&(R[i][1]>=q)).mean():5.1f}/{100*(~R[i][0]&(R[i][1]>=q)).mean():4.1f}/{100*(R[n+i][1]>=q).mean():4.1f}" for i,k in enumerate(A)),flush=True)
+    """checkpoints/<ad>.pt için girdiler -> olasılıklar işlevi. torch yalnızca gerekince yüklenir."""
+    import egitim
+    model = egitim.yukle_model(ad)
+    return lambda girdiler: egitim.tahmin_tam(model, girdiler)
+
+
+def yuzde(kosul):
+    return 100 * kosul.mean()
+
+
+def main():
+    baslangic = time.time()
+    ayar_adlari, modeller = sys.argv[1].split(","), sys.argv[2:]
+    kalipli = {k: v[::3] for k, v in akis_uret.akislar("val").items()}
+    kalip_disi = {k: v[::2] for k, v in akis_uret.akislar("val", disi=True).items()}
+    kumeler = [*kalipli.values(), *kalip_disi.values()]
+    n = len(kalipli)
+    for ayar_adi in ayar_adlari:
+        ayar = cozucu.AYARLAR[ayar_adi]
+        with ProcessPoolExecutor(6) as p:
+            hazir = list(p.map(cozucu.hazirla, kumeler, [ayar] * len(kumeler)))
+        parca_sayisi = np.mean([len(girdiler) / len(bilgi) for girdiler, bilgi in hazir])
+        for ad in modeller:
+            tahmin = tahminci(ad)
+            sonuc = [cozucu.olc(a, bilgi, tahmin(girdiler), ayar) for a, (girdiler, bilgi) in zip(kumeler, hazir)]
+            print("==", ad, ayar_adi, "esiksiz", [round(yuzde(dogru), 1) for dogru, _ in sonuc[:n]],
+                  "parca", round(parca_sayisi, 1), f"{time.time() - baslangic:.0f}sn")
+            for esik in ESIKLER:
+                hucreler = []
+                for kosul, (dogru, puan), (_, disi_puan) in zip(kalipli, sonuc[:n], sonuc[n:]):
+                    kabul = puan >= esik
+                    hucreler.append(f"{kosul} {yuzde(dogru & kabul):5.1f}/{yuzde(~dogru & kabul):4.1f}"
+                                    f"/{yuzde(disi_puan >= esik):4.1f}")
+                print(f"  puan>={esik:5}", " | ".join(hucreler), flush=True)
     print("(dogru/yanlis/kalip disinda uydurma)")
+
+
+if __name__ == "__main__":
+    main()
