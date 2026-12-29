@@ -62,3 +62,16 @@ flutter build apk --release
 ```
 
 `selftest.bin` repoda yoktur; yalnızca öz-test ekranı için gerekir, `ml/export_selftest.py` ile üretilir.
+
+## Öğrenme hızı ölçümü (30 Aralık 2026)
+
+`son2_s0` eğitilirken öğrenme hızı planı akış parçalarını saymıyordu; hız ortada 0'a inip yeniden yükseliyordu. Hata
+`egitim.py`'de düzeltildi, `--eski_lr` eski davranışı verir. Doğrulama kümesi eğitime girmeden, ikişer tohumla:
+
+| Tohum | Eski plan | Düzeltilmiş plan |
+|---|---|---|
+| 0 | %92,80 | %92,98 |
+| 1 | %92,76 | %92,30 |
+
+Cümle çözmede de kazanç görülmedi. Fark tohumlar arası oynamadan ayrılmadığı için model değiştirilmedi ve
+`calistir.py` uygulamadaki modeli üreten eski planı kullanmayı sürdürüyor.

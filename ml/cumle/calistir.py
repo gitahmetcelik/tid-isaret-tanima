@@ -15,9 +15,9 @@ from pathlib import Path
 
 K = Path(__file__).resolve().parents[2]
 B = K / "ml" / "cumle"
-# son2_s0'in ayarlari. val egitime dahildir: val yuzdeleri basari olcusu DEGILDIR, yalnizca test kullanilir
+# son2_s0'in ayarlari (--eski_lr de onlardan biri; duzeltilmis plan olcumde daha iyi cikmadi, bkz. README). val egitime dahildir: val yuzdeleri basari olcusu DEGILDIR, yalnizca test kullanilir
 TARIF = ("--ek --d 384 --katman 4 --lr 5e-4 --mixup 0.2 --epochs 45 --sozluk tam --sozluk_kat 8 "
-         "--red 2 --akis_n 40000 --oov yari --val_dahil").split()
+         "--red 2 --akis_n 40000 --oov yari --val_dahil --eski_lr").split()
 ONBELLEK = [("onbellek.py", ["train", "val", "test", "sozluk"], ["train", "val", "test", "sozluk"]),
             ("parca_veri.py", [], ["akis_train", "akis_val"]), ("cozucu_veri.py", [], ["akis2_train", "akis2_val"])]
 
