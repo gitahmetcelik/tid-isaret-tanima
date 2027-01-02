@@ -27,6 +27,7 @@ class _TanimaEkraniState extends State<TanimaEkrani> {
   String _hata = '';
   Isaret? _isaret; // kelime modunda son taninan isaret
   Parca? _eklenen; // o isaret icin metne eklenen parca (aday secilince degistirilir)
+  Future<void> _kuyruk = Future.value(); // surekli modda sirasini bekleyen bolumler
 
   @override
   void initState() {
@@ -34,7 +35,7 @@ class _TanimaEkraniState extends State<TanimaEkrani> {
     _abone = olayAkisi.listen((m) {
       if (!mounted) return;
       if (m['segment'] != null) {
-        _sonuc(m['segment'] as Map);
+        _siraya(m['segment'] as Map);
       } else if (m['fps'] != null) {
         setState(() => _istat = m);
       }
@@ -46,6 +47,16 @@ class _TanimaEkraniState extends State<TanimaEkrani> {
     _abone?.cancel();
     super.dispose();
   }
+
+  /// Surekli modda bir bolum cozulurken yenisi gelebilir. Siraya konmazsa kisa olan once biter ve kelimeler
+  /// metne yanlis sirada eklenir.
+  Future<void> _siraya(Map bolum) => _kuyruk = _kuyruk.then((_) async {
+    try {
+      if (mounted) await _sonuc(bolum);
+    } catch (_) {
+      if (mounted) setState(() => _hata = 'Tanıma sırasında bir hata oldu, yeniden deneyin.');
+    }
+  });
 
   /// Birden cok isaret icerebilen kayit: olasi parcalar modele sorulur, en tutarli dizi secilir.
   Future<void> _akis(Map r) async {
@@ -130,9 +141,15 @@ class _TanimaEkraniState extends State<TanimaEkrani> {
       _kayitta = false;
       _bekliyor = true;
     });
-    final r = await kontrol.invokeMethod<Map>('record', false);
-    if (r != null && mounted) await _sonuc(r);
-    if (mounted) setState(() => _bekliyor = false);
+    try {
+      final r = await kontrol.invokeMethod<Map>('record', false);
+      if (r != null && mounted) await _sonuc(r);
+    } catch (e) {
+      if (mounted) setState(() => _hata = 'Kayıt işlenemedi, yeniden deneyin.');
+    } finally {
+      // Hata olsa da dugme "Tanınıyor…"da kilitli kalmasin.
+      if (mounted) setState(() => _bekliyor = false);
+    }
   }
 
   void _modSec(bool cumle) => setState(() {
@@ -194,6 +211,7 @@ class _TanimaEkraniState extends State<TanimaEkrani> {
                     fit: StackFit.expand,
                     children: [
                       KameraGorunumu(surekli: durum.surekli, cumle: durum.cumleModu),
+                      const IgnorePointer(child: DurusUyarisi()),
                       Positioned(
                         left: 10,
                         top: 10,

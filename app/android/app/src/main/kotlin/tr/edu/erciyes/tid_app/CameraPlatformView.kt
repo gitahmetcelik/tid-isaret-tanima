@@ -1,6 +1,10 @@
 package tr.edu.erciyes.tid_app
 
 import android.content.Context
+import android.hardware.display.DisplayManager
+import android.os.Handler
+import android.os.Looper
+import android.view.Display
 import android.view.View
 import android.widget.FrameLayout
 import androidx.camera.core.CameraSelector
@@ -50,8 +54,16 @@ class CameraPlatformView(
     private var pipeline: LandmarkPipeline? = null
     private var provider: ProcessCameraProvider? = null
     private var front = false
+    private var kapandi = false  // ana is parcacigindan okunur ve yazilir
     private var prev: Preview? = null
     private var analysis: ImageAnalysis? = null
+    private val ekranlar = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+    /** Cihaz cevrilince ekran yeniden acilmiyor (manifest configChanges); kameraya yeni yon bildirilmezse modele yan ya da ters goruntu gider. */
+    private val yonDinleyici = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(id: Int) {}
+        override fun onDisplayRemoved(id: Int) {}
+        override fun onDisplayChanged(id: Int) { if (id == Display.DEFAULT_DISPLAY) yonuBildir() }
+    }
     private var lastReport = System.nanoTime()
     private var frames = 0
     private var inferSum = 0L
@@ -61,10 +73,13 @@ class CameraPlatformView(
     private var poseRuns = 0
 
     init {
+        ekranlar.registerDisplayListener(yonDinleyici, Handler(Looper.getMainLooper()))
         root.addView(preview, FrameLayout.LayoutParams(-1, -1))
         root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
+            // Kamera hazir olmadan ekrandan cikildiysa baglanmaz; yoksa kapanmis ekran kamerayi acik tutar
+            if (kapandi) return@addListener
             provider = future.get()
             prev = Preview.Builder().build().also { it.setSurfaceProvider(preview.surfaceProvider) }
             analysis = ImageAnalysis.Builder()
@@ -106,14 +121,17 @@ class CameraPlatformView(
     /** Arka/on kamera degistir. Analiz goruntusu aynalanmaz (AUTSL videolari gibi); yalnizca kaplama onizlemeyle hizalanir. */
     fun setFront(f: Boolean) {
         front = f
-        ContextCompat.getMainExecutor(context).execute { bind() }
+        ContextCompat.getMainExecutor(context).execute {
+            bind()
+            tracker.reset()  // eski kamera kapandiktan sonra: iki kameranin kareleri ayni bolumde karismasin
+        }
     }
 
     fun setMode(m: Int) { wantMode = m }
 
     /** Cumle modu ve surekli mod: kayit siniflandirilmaz, el yuksekligi Dart'a gider; parcalar [classifyRanges] ile sorulur. */
     @Volatile private var sentence = false
-    fun setSentence(c: Boolean) { synchronized(recLock) { tracker.reset() }; tracker.sentence = c; sentence = c }
+    fun setSentence(c: Boolean) { tracker.reset(); tracker.sentence = c; sentence = c }
 
     private val streams = LinkedHashMap<Int, List<SignClassifier.Sample>>()  // yalnizca classifyExec'te
     private var streamNo = 0
@@ -148,7 +166,7 @@ class CameraPlatformView(
         }
     }
 
-    fun setContinuous(c: Boolean) { synchronized(recLock) { tracker.reset() }; continuous = c }
+    fun setContinuous(c: Boolean) { tracker.reset(); continuous = c }
 
     /**
      * AUTSL kliplerinde el ilk kareden son kareye kadar gorunuyor; canli kayitta bastaki/sondaki elsiz
@@ -209,22 +227,23 @@ class CameraPlatformView(
         val kirpik = kirp(frames)
         classifyExec.execute {
             val reply: Map<String, Any> = if (sentence) try { openStream(frames) } catch (e: Exception) {
-                mapOf("error" to "Siniflandirma hatasi: ${e.message}")
+                mapOf("error" to "Sınıflandırma hatası: ${e.message}")
             } else try {
                 val c = classifier ?: SignClassifier(context).also { classifier = it }
                 val t0 = System.nanoTime()
-                val probs = c.probabilities(kirpik)
+                val isaret = c.beklemeyiKes(kirpik)
+                val probs = c.probabilities(isaret)
                 val top = c.top(probs)
                 mapOf(
                     "frames" to frames.size,
-                    "usedFrames" to kirpik.size,
+                    "usedFrames" to isaret.size,
                     "handFrames" to handFrames,
                     "ms" to (System.nanoTime() - t0) / 1_000_000,
                     "top" to top.map { mapOf("name" to it.name, "p" to it.prob.toDouble(), "id" to it.index) },
                     "probs" to DoubleArray(probs.size) { probs[it].toDouble() },
                 )
             } catch (e: Exception) {
-                mapOf("error" to "Siniflandirma hatasi: ${e.message}")
+                mapOf("error" to "Sınıflandırma hatası: ${e.message}")
             }
             ContextCompat.getMainExecutor(context).execute { result.success(reply) }
         }
@@ -233,7 +252,7 @@ class CameraPlatformView(
     /**
      * Gonullu testi: son kaydedilen hareketi (yalnizca nokta koordinatlari, goruntu yok) ve tahmini
      * JSON olarak uygulamanin dosya klasorune yazar. Bilgisayara almak icin:
-     *   adb pull /sdcard/Android/data/tr.edu.erciyes.tid_app/files/gonullu_testi
+     *   adb pull /sdcard/Android/data/tr.edu.erciyes.tid_app.deneme/files/gonullu_testi
      * Python tarafinda ml/live_analysis.py okur.
      */
     fun saveLast(info: Map<*, *>, result: MethodChannel.Result) {
@@ -250,6 +269,7 @@ class CameraPlatformView(
                 val js = org.json.JSONObject()
                 info.forEach { (k, v) -> js.put(k.toString(), org.json.JSONObject.wrap(v)) }
                 js.put("w", frames[0].w); js.put("h", frames[0].h); js.put("on_kamera", front)
+                js.put("sure_ms", (frames.last().ns - frames[0].ns) / 1_000_000)  // el gorunurken gercek kare hizi bundan cikar
                 val arr = org.json.JSONArray()
                 for (fr in frames) {
                     val o = org.json.JSONObject()
@@ -265,8 +285,16 @@ class CameraPlatformView(
         }
     }
 
+    private fun yonuBildir() {
+        val yon = ekranlar.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: return
+        prev?.targetRotation = yon
+        analysis?.targetRotation = yon
+    }
+
     private fun bind() {
         val p = provider ?: return
+        if (kapandi) return
+        yonuBildir()
         fun kameraVar(c: CameraSelector) = try { p.hasCamera(c) } catch (e: Exception) { false }
         val istenen = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
         val diger = if (front) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
@@ -289,9 +317,12 @@ class CameraPlatformView(
                 "hands" to f.hands.count { it != null }, "pose" to (f.pose != null),
                 // MediaPipe'in ham etiketi (slot 0 = Left, slot 1 = Right); gercek elle karsilastirmak icin
                 "sides" to f.hands.withIndex().filter { it.value != null }.joinToString("+") { if (it.index == 0) "Left" else "Right" },
-                "w" to f.width, "h" to f.height, "front" to front, "recFrames" to synchronized(recLock) { rec.size }, "recording" to recording, "state" to (if (!continuous) "-" else if (tracker.inSegment) "isaret" else "bekliyor"), "delegate" to (pipeline?.delegate ?: "-"),
+                "w" to f.width, "h" to f.height, "front" to front, "durus" to Durus.bak(f.pose, f.width, f.height), "recFrames" to synchronized(recLock) { rec.size }, "recording" to recording, "state" to (if (!continuous) "-" else if (tracker.inSegment) "isaret" else "bekliyor"), "delegate" to (pipeline?.delegate ?: "-"),
                 "convMs" to convSum.toDouble() / frames, "handMs" to handSum.toDouble() / frames, "poseMs" to poseSum.toDouble() / maxOf(poseRuns, 1),
             )
+            // Hiz olcumu icin: adb logcat -s TIDHIZ
+            android.util.Log.i("TIDHIZ", "%.1f fps, cikarim %.0f ms, el %.0f ms, govde %.0f ms, donusum %.0f ms, %s el, %s".format(
+                java.util.Locale.ROOT, fps, msg["inferMs"], msg["handMs"], msg["poseMs"], msg["convMs"], msg["hands"], msg["delegate"]))
             ContextCompat.getMainExecutor(context).execute { events()?.success(msg) }
             frames = 0; inferSum = 0; convSum = 0; handSum = 0; poseSum = 0; poseRuns = 0; lastReport = now
         }
@@ -300,7 +331,10 @@ class CameraPlatformView(
     override fun getView(): View = root
 
     override fun dispose() {
-        provider?.unbindAll()
+        kapandi = true
+        ekranlar.unregisterDisplayListener(yonDinleyici)
+        // unbindAll, o sirada acilan yeni kamera ekranini da kapatirdi
+        provider?.let { p -> prev?.let { p.unbind(it) }; analysis?.let { p.unbind(it) } }
         // classifyExec analiz yurutucusunun icinden kapatilir: o an islenen kare bir segment bitirirse
         // gorevi kapanmis yurutucuye verip RejectedExecutionException ile cokmesin.
         executor.execute {

@@ -18,6 +18,11 @@ AUTSL test, eğitimde olmayan 6 kişi (%). Model ve ayarlar testten önce seçil
 İki model aynı koşulda eğitilmedi: yenisi AUTSL val kümesini ve TİD Sözlüğü videolarını da görür. Cümleler test
 kliplerinin birleştirilmesiyle kuruldu, gerçek kesintisiz işaretleme değildir.
 
+Tablodaki cümle sonuçları ilk 25 kalıpla ölçüldü. 30 Aralık'ta günlük cümleler eklendi (69 kalıp, 453 farklı cümle).
+Doğrulama kişileriyle kurulan akışlarda eski cümlelerin doğruluğu değişmedi (normal hız %98,0; eller inmeden %94,4'ten
+%94,1'e), yeni cümlelerde %95,6 ve %93,1 çıktı. Bu model doğrulama kümesini eğitimde gördüğü için bu sayılar yalnızca eski ve yeni
+listeyi karşılaştırmak içindir. Yeni cümlelerin işaret sırası TİD bilen biri tarafından henüz kontrol edilmedi.
+
 **Canlı kullanım henüz iyi değil.** İlk gönüllü testinde (tek kişi, oturarak, 10 işaret) ilk denemelerin yalnızca 1'i
 doğruydu. Olası nedenler: masada duran eller, kameraya yakınlık, uzun kayıt, işaretin yapılışı. Hangisinin ne kadar etkilediği
 ayrılamadı. Geri sayım ve otomatik bitiş bu yüzden eklendi, etkisi henüz ölçülmedi.
@@ -62,3 +67,16 @@ flutter build apk --release
 ```
 
 `selftest.bin` repoda yoktur; yalnızca öz-test ekranı için gerekir, `ml/export_selftest.py` ile üretilir.
+
+## Öğrenme hızı ölçümü (30 Aralık 2026)
+
+`son2_s0` eğitilirken öğrenme hızı planı akış parçalarını saymıyordu; hız ortada 0'a inip yeniden yükseliyordu. Hata
+`egitim.py`'de düzeltildi. Doğrulama kümesi eğitime girmeden, ikişer tohumla:
+
+| Tohum | Eski plan | Düzeltilmiş plan |
+|---|---|---|
+| 0 | %92,80 | %92,98 |
+| 1 | %92,76 | %92,30 |
+
+Cümle çözmede de kazanç görülmedi. Fark tohumlar arası oynamadan ayrılmadığı için uygulamadaki model değiştirilmedi.
+Bu model eski planla eğitildi; `calistir.py` düzeltilmiş planı kullandığı için onu birebir yeniden üretmez.

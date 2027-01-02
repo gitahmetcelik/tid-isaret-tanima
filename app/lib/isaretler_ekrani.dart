@@ -4,6 +4,7 @@ import 'cumle_listesi.dart';
 import 'durum.dart';
 import 'gonullu_testi.dart';
 import 'iskelet.dart';
+import 'kategori.dart';
 
 /// Modelin tanidigi 226 isaret: arama ve her isaretin ornek hareketi.
 class IsaretlerEkrani extends StatefulWidget {
@@ -15,6 +16,7 @@ class IsaretlerEkrani extends StatefulWidget {
 
 class _IsaretlerEkraniState extends State<IsaretlerEkrani> {
   String _ara = '';
+  String? _kategori;
 
   void _hakkinda() => showAboutDialog(
     context: context,
@@ -24,9 +26,9 @@ class _IsaretlerEkraniState extends State<IsaretlerEkrani> {
     children: const [
       Text(
         'Telefon kamerasından Türk İşaret Dili kelimelerini tanıyıp yazıya çeviren, internetsiz çalışan '
-        'uygulama (arayüz denemesi). Erciyes Üniversitesi Bilgisayar Mühendisliği bitirme projesi.\n\n'
-        'El ve gövde noktaları MediaPipe ile çıkarılır, 1B-CNN + Transformer modeli (LiteRT, int8, 6,1 MB, ayna görüntüsüne dayanıklı) AUTSL veri setindeki '
-        '226 işareti tanır. Kamera görüntüsü cihazdan çıkmaz.',
+        'uygulama. Erciyes Üniversitesi Bilgisayar Mühendisliği bitirme projesi.\n\n'
+        'El ve gövde noktaları MediaPipe ile çıkarılır, 1B-CNN + Transformer modeli (LiteRT, 6,1 MB) '
+        'AUTSL veri setindeki 226 işareti tanır. Cümle modu yalnızca hazır kalıplardaki cümleleri kurar. Kamera görüntüsü cihazdan çıkmaz.',
       ),
     ],
   );
@@ -59,9 +61,13 @@ class _IsaretlerEkraniState extends State<IsaretlerEkrani> {
               listenable: durum,
               builder: (_, _) {
                 final q = sadelestir(_ara.trim());
+                final kategoriler = durum.kategoriler.liste;
+                final secili = kategoriler.where((k) => k.ad == _kategori).firstOrNull?.kelimeler;
                 final liste = [
                   for (var i = 0; i < durum.isaretler.length; i++)
-                    if (q.isEmpty || sadelestir(durum.isaretler[i]).contains(q)) i,
+                    if ((secili == null || secili.contains(i)) &&
+                        (q.isEmpty || sadelestir(durum.isaretler[i]).contains(q)))
+                      i,
                 ]..sort((a, b) => siraAnahtari(durum.isaretler[a]).compareTo(siraAnahtari(durum.isaretler[b])));
                 return Column(
                   children: [
@@ -72,6 +78,11 @@ class _IsaretlerEkraniState extends State<IsaretlerEkrani> {
                         leading: const Icon(Icons.search),
                         onChanged: (s) => setState(() => _ara = s),
                       ),
+                    ),
+                    KategoriSecici(
+                      adlar: [for (final k in kategoriler) k.ad],
+                      secili: _kategori,
+                      onSecim: (k) => setState(() => _kategori = k),
                     ),
                     Expanded(
                       child: ListView.builder(

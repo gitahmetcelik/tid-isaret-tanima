@@ -1,7 +1,7 @@
 """Nokta dosyasindan (.npz) model girdisine giden yol: normalizasyon, sabit uzunluk, artirma, batch.
 
 Girdi extract_keypoints.py ciktisidir. Normalizasyon PLAN.md / PDF denklem 1: omuz ortasina oteleme +
-omuz genisligine bolme. Telefondaki on isleme (LandmarkPipeline.kt) bu dosyadaki adimlarin aynisidir;
+omuz genisligine bolme. Telefondaki on isleme (SignClassifier.kt) bu dosyadaki adimlarin aynisidir;
 burada bir sey degisirse orada da degismeli.
 """
 import csv
@@ -105,6 +105,42 @@ def el_gorunen_kisim(d, pay=2, en_az=6):
     a, b = max(var[0] - pay, 0), min(var[-1] + pay + 1, len(d["hand_ok"]))
     if b - a < en_az:
         return None
+    return {k: v[a:b] for k, v in d.items()}
+
+
+def isaret_araligi(bilek, var, hareket=0.09, pay=0.15, en_az=8):
+    """Isaretin basladigi ve bittigi kare; bilek [T,2,2] ve var [T,2] normalize edilmis kayittan gelir.
+    Bir kare, el hareket ediyorsa ya da dinlendigi yerden yukaridaysa isarete aittir. Dinlenme yeri kaydin
+    basindan ve sonundan olculur; boylece masada duran el de bekliyor sayilir."""
+    t = len(bilek)
+    if t < 2 * en_az:
+        return 0, t
+    n = max(3, t // 10)
+    isaret = np.zeros(t, bool)
+    for s in range(2):
+        gorunen = np.where(var[:, s])[0]
+        if len(gorunen) < 3:
+            continue
+        # uc karelik ortanca: tek karelik sicramalar hareket sayilmasin
+        yer = np.pad(bilek[gorunen, s], ((1, 1), (0, 0)), "edge")
+        yer = np.median([yer[:-2], yer[1:-1], yer[2:]], axis=0)
+        yol = np.linalg.norm(np.diff(yer, axis=0, prepend=yer[:1]), axis=1)
+        y = yer[:, 1]
+        dinlenme = max(np.median(y[:n]), np.median(y[-n:]))
+        isaret[gorunen[(yol > hareket) | (y < min(1.05, max(0.6, dinlenme - pay)))]] = True
+    kareler = np.where(isaret)[0]
+    if len(kareler) < en_az:
+        return 0, t
+    a, b = kareler[0] - 3, min(kareler[-1] + 4, t)
+    a = 0 if a < en_az else a  # kisa bekleme zarar vermiyor
+    b = t if t - b < en_az else b
+    return (a, b) if b - a >= en_az else (0, t)
+
+
+def beklemeyi_kes(d):
+    """Isaretten once ve sonra ellerin hareketsiz bekledigi kareleri atar (SignClassifier.beklemeyiKes ile ayni)."""
+    hands, _, hok = normalize(d)
+    a, b = isaret_araligi(hands[:, :, 0], hok > 0.5)
     return {k: v[a:b] for k, v in d.items()}
 
 

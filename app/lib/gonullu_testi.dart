@@ -107,23 +107,32 @@ class _GonulluTestiState extends State<GonulluTesti> {
       _kayitta = false;
       _bekliyor = true;
     });
-    final r = await kontrol.invokeMethod<Map>('record', false);
+    Map? r;
+    try {
+      r = await kontrol.invokeMethod<Map>('record', false);
+    } catch (e) {
+      r = {'error': 'Kayıt işlenemedi, yeniden deneyin.'}; // dugme kilitli kalmasin
+    }
     if (!mounted) return;
     setState(() {
       _bekliyor = false;
-      if (r == null || r['error'] != null) {
+      final top = r?['top'] as List?;
+      if (top == null) {
         _hata = '${r?['error'] ?? 'Kayıt alınamadı'}';
       } else {
-        _son = (r['top'] as List).map((e) => Tahmin(e as Map)).toList();
+        _son = top.map((e) => Tahmin(e as Map)).toList();
         _ilk ??= _son;
         _deneme++;
       }
     });
     // Kayit "Bitir"de hemen yazilir; ekrandan cikilsa da kaybolmaz. Her deneme ayri dosyaya gider.
-    if (_son != null) await _kaydet(_sira[_i], _son!);
+    if (_son == null) return;
+    final yol = await _kaydet(_sira[_i], _son!);
+    if (yol == null && mounted) setState(() => _hata = 'Kayıt dosyaya yazılamadı; telefonda boş yer olduğundan emin olun.');
   }
 
-  Future<void> _kaydet(int hedef, List<Tahmin> t) => kontrol.invokeMethod('saveLast', {
+  /// Yazilan dosyanin yolu; yazilamadiysa null.
+  Future<String?> _kaydet(int hedef, List<Tahmin> t) => kontrol.invokeMethod<String>('saveLast', {
         'katilimci': _kod.text.trim(),
         'oturum': _oturum,
         'sira': _i + 1,
@@ -224,6 +233,7 @@ class _GonulluTestiState extends State<GonulluTesti> {
             fit: StackFit.expand,
             children: [
               const KameraGorunumu(),
+              const IgnorePointer(child: DurusUyarisi()),
               if (_sayac > 0 || _kayitta)
                 IgnorePointer(
                   child: Align(
@@ -279,7 +289,8 @@ class _GonulluTestiState extends State<GonulluTesti> {
                   ),
                 ),
               ),
-              if (son != null && !_kayitta) ...[
+              // Tekrar deneme basarisiz olsa da ilk denemesi olan isaretten sonrakine gecilebilir
+              if (_ilk != null && !_kayitta && !_bekliyor && _sayac == 0) ...[
                 const SizedBox(width: 12),
                 Expanded(
                   child: FilledButton.tonalIcon(

@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tid_app/durum.dart';
+import 'package:tid_app/hareket.dart';
+import 'package:tid_app/iskelet.dart';
 import 'package:tid_app/main.dart';
 
 final satirlar = File(
@@ -65,6 +67,7 @@ void main() {
         'signs' => [for (final s in satirlar) s[3]],
         'signKeys' => [for (final s in satirlar) s[1]],
         'record' => c.arguments == true ? null : siradaki,
+        'saveLast' => '/kayit.json',
         'classifyRanges' => parcaSonucu(((c.arguments as Map)['ranges'] as List).cast<int>()),
         _ => null,
       };
@@ -236,6 +239,47 @@ void main() {
     expect(durum.metin, 'okul uzak ev');
   });
 
+  testWidgets('surekli mod: yavas cozulen bolum sirasini kaybetmez', (t) async {
+    await ac(t);
+    await t.tap(find.text('Sürekli'));
+    await t.pump();
+    b.defaultBinaryMessenger.setMockMethodCallHandler(kontrol, (c) async {
+      if (c.method != 'classifyRanges') return null;
+      final ilk = (c.arguments as Map)['stream'] == 1;
+      if (ilk) await Future.delayed(const Duration(milliseconds: 100));
+      final adet = ((c.arguments as Map)['ranges'] as List).length ~/ 2;
+      return [
+        for (var i = 0; i < adet; i++) sonuc({ilk ? 'okul' : 'uzak': 0.9})['probs'],
+      ];
+    });
+    await t.runAsync(() async {
+      for (final no in [1, 2]) {
+        final bolum = {
+          ...akis([
+            {'okul': 0.9},
+          ]),
+          'stream': no,
+        };
+        final olay = const StandardMethodCodec().encodeSuccessEnvelope({'segment': bolum});
+        await b.defaultBinaryMessenger.handlePlatformMessage('tid/landmarks', olay, (_) {});
+      }
+      await Future.delayed(const Duration(milliseconds: 300));
+    });
+    await t.pump();
+    expect(durum.metin, 'okul uzak');
+  });
+
+  testWidgets('tanima hata verirse dugme kilitli kalmaz', (t) async {
+    await ac(t);
+    b.defaultBinaryMessenger.setMockMethodCallHandler(kontrol, (c) async {
+      if (c.method == 'record' && c.arguments == false) throw PlatformException(code: 'hata');
+      return null;
+    });
+    await yap(t, {});
+    expect(find.textContaining('Kayıt işlenemedi'), findsOneWidget);
+    expect(find.text('İşareti kaydet'), findsOneWidget);
+  });
+
   testWidgets('ayarlar surekli modu durdurup geri acar', (t) async {
     await ac(t);
     await t.tap(find.text('Sürekli'));
@@ -249,6 +293,21 @@ void main() {
     expect(cagrilar.last, 'setContinuous:true');
   });
 
+  testWidgets('kameraya fazla yakinken uyari cikar, duzelince kaybolur', (t) async {
+    await ac(t);
+    Future<void> gonder(String durus) async {
+      final olay = const StandardMethodCodec().encodeSuccessEnvelope({'fps': 10.0, 'hands': 2, 'durus': durus});
+      await b.defaultBinaryMessenger.handlePlatformMessage('tid/landmarks', olay, (_) {});
+      await t.pump(const Duration(milliseconds: 100));
+      await t.pump();
+    }
+
+    await gonder('yakin');
+    expect(find.textContaining('geri çekilin'), findsOneWidget);
+    await gonder('tamam');
+    expect(find.textContaining('geri çekilin'), findsNothing);
+  });
+
   testWidgets('cumle listesi aranir', (t) async {
     await ac(t);
     await bas(t, find.text('İşaretler'));
@@ -256,6 +315,48 @@ void main() {
     await t.enterText(find.byType(TextField).last, 'doktor');
     await t.pump();
     expect(find.text('Doktor nerede?'), findsOneWidget);
+  });
+
+  testWidgets('kelimeler kategoriye gore suzulur', (t) async {
+    await ac(t);
+    await bas(t, find.text('İşaretler'));
+    expect(find.text('abla'), findsOneWidget);
+    await bas(t, find.widgetWithText(ChoiceChip, 'Sağlık ve acil durum'));
+    expect(find.text('abla'), findsNothing);
+    expect(find.text('doktor'), findsOneWidget);
+    await bas(t, find.widgetWithText(ChoiceChip, 'Tümü'));
+    expect(find.text('abla'), findsOneWidget);
+  });
+
+  testWidgets('cumleler kategoriye gore suzulur, sunum konusmalari sirali', (t) async {
+    await ac(t);
+    await bas(t, find.text('İşaretler'));
+    await bas(t, find.text('Cümleler'));
+    await bas(t, find.widgetWithText(ChoiceChip, 'Sunum').last);
+    expect(find.text('Tanışma'), findsOneWidget);
+    expect(find.text('Sen kimsin?'), findsOneWidget);
+    await bas(t, find.widgetWithText(ChoiceChip, 'Sağlık ve acil durum').last);
+    expect(find.text('Tanışma'), findsNothing);
+    expect(find.text('Yardım edin!'), findsOneWidget);
+    expect(find.text('Selam!'), findsNothing);
+  });
+
+  testWidgets('cumlenin hareketi oynar, yapilan isaret vurgulanir', (t) async {
+    await ac(t);
+    await bas(t, find.text('İşaretler'));
+    await bas(t, find.text('Cümleler'));
+    await t.enterText(find.byType(TextField).last, 'doktor nerede');
+    await t.pump();
+    await bas(t, find.text('Doktor nerede?'));
+    expect(find.byType(CumleAnimasyonu), findsOneWidget);
+    bool secili(String ad) => t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, ad)).selected;
+    expect(secili('1. doktor'), isTrue);
+    await t.pump(const Duration(milliseconds: 2000));
+    await t.pump();
+    expect(secili('1. doktor'), isFalse);
+    expect(secili('2. nerede'), isTrue);
+    await bas(t, find.text('2. nerede'));
+    expect(find.byType(IskeletAnimasyonu), findsOneWidget);
   });
 
   testWidgets('buyuk yazi boyutunda tasma yok', (t) async {
@@ -312,5 +413,18 @@ void main() {
     expect(cagrilar.where((c) => c.startsWith('saveLast')).length, 1);
     expect(find.text('Şimdi'), findsNothing);
     expect(find.text('Sonraki'), findsOneWidget);
+
+    // Tekrar deneme hata verirse ilk deneme gecerli kalir, sonraki isarete gecilebilir
+    siradaki = {'error': 'El görünmedi.'};
+    await t.tap(find.text('Yeniden kaydet'));
+    for (var i = 0; i < 4; i++) {
+      await t.pump(const Duration(seconds: 1));
+    }
+    await t.tap(find.text('Bitir'));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.text('El görünmedi.'), findsOneWidget);
+    await t.tap(find.text('Sonraki'));
+    await t.pump();
+    expect(find.text('2 / 30'), findsOneWidget);
   });
 }
