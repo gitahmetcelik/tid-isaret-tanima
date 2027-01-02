@@ -289,7 +289,8 @@ class _GonulluTestiState extends State<GonulluTesti> {
                   ),
                 ),
               ),
-              if (son != null && !_kayitta) ...[
+              // Tekrar deneme basarisiz olsa da ilk denemesi olan isaretten sonrakine gecilebilir
+              if (_ilk != null && !_kayitta && !_bekliyor && _sayac == 0) ...[
                 const SizedBox(width: 12),
                 Expanded(
                   child: FilledButton.tonalIcon(

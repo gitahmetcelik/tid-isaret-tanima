@@ -239,6 +239,47 @@ void main() {
     expect(durum.metin, 'okul uzak ev');
   });
 
+  testWidgets('surekli mod: yavas cozulen bolum sirasini kaybetmez', (t) async {
+    await ac(t);
+    await t.tap(find.text('Sürekli'));
+    await t.pump();
+    b.defaultBinaryMessenger.setMockMethodCallHandler(kontrol, (c) async {
+      if (c.method != 'classifyRanges') return null;
+      final ilk = (c.arguments as Map)['stream'] == 1;
+      if (ilk) await Future.delayed(const Duration(milliseconds: 100));
+      final adet = ((c.arguments as Map)['ranges'] as List).length ~/ 2;
+      return [
+        for (var i = 0; i < adet; i++) sonuc({ilk ? 'okul' : 'uzak': 0.9})['probs'],
+      ];
+    });
+    await t.runAsync(() async {
+      for (final no in [1, 2]) {
+        final bolum = {
+          ...akis([
+            {'okul': 0.9},
+          ]),
+          'stream': no,
+        };
+        final olay = const StandardMethodCodec().encodeSuccessEnvelope({'segment': bolum});
+        await b.defaultBinaryMessenger.handlePlatformMessage('tid/landmarks', olay, (_) {});
+      }
+      await Future.delayed(const Duration(milliseconds: 300));
+    });
+    await t.pump();
+    expect(durum.metin, 'okul uzak');
+  });
+
+  testWidgets('tanima hata verirse dugme kilitli kalmaz', (t) async {
+    await ac(t);
+    b.defaultBinaryMessenger.setMockMethodCallHandler(kontrol, (c) async {
+      if (c.method == 'record' && c.arguments == false) throw PlatformException(code: 'hata');
+      return null;
+    });
+    await yap(t, {});
+    expect(find.textContaining('Kayıt işlenemedi'), findsOneWidget);
+    expect(find.text('İşareti kaydet'), findsOneWidget);
+  });
+
   testWidgets('ayarlar surekli modu durdurup geri acar', (t) async {
     await ac(t);
     await t.tap(find.text('Sürekli'));
@@ -372,5 +413,18 @@ void main() {
     expect(cagrilar.where((c) => c.startsWith('saveLast')).length, 1);
     expect(find.text('Şimdi'), findsNothing);
     expect(find.text('Sonraki'), findsOneWidget);
+
+    // Tekrar deneme hata verirse ilk deneme gecerli kalir, sonraki isarete gecilebilir
+    siradaki = {'error': 'El görünmedi.'};
+    await t.tap(find.text('Yeniden kaydet'));
+    for (var i = 0; i < 4; i++) {
+      await t.pump(const Duration(seconds: 1));
+    }
+    await t.tap(find.text('Bitir'));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.text('El görünmedi.'), findsOneWidget);
+    await t.tap(find.text('Sonraki'));
+    await t.pump();
+    expect(find.text('2 / 30'), findsOneWidget);
   });
 }
