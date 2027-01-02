@@ -71,7 +71,7 @@ flutter build apk --release
 ## Öğrenme hızı ölçümü (30 Aralık 2026)
 
 `son2_s0` eğitilirken öğrenme hızı planı akış parçalarını saymıyordu; hız ortada 0'a inip yeniden yükseliyordu. Hata
-`egitim.py`'de düzeltildi, `--eski_lr` eski davranışı verir. Doğrulama kümesi eğitime girmeden, ikişer tohumla:
+`egitim.py`'de düzeltildi. Doğrulama kümesi eğitime girmeden, ikişer tohumla:
 
 | Tohum | Eski plan | Düzeltilmiş plan |
 |---|---|---|

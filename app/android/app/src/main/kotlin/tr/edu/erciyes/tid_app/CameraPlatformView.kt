@@ -121,8 +121,10 @@ class CameraPlatformView(
     /** Arka/on kamera degistir. Analiz goruntusu aynalanmaz (AUTSL videolari gibi); yalnizca kaplama onizlemeyle hizalanir. */
     fun setFront(f: Boolean) {
         front = f
-        synchronized(recLock) { tracker.reset() }  // iki kameranin kareleri ayni bolumde karismasin
-        ContextCompat.getMainExecutor(context).execute { bind() }
+        ContextCompat.getMainExecutor(context).execute {
+            bind()
+            tracker.reset()  // eski kamera kapandiktan sonra: iki kameranin kareleri ayni bolumde karismasin
+        }
     }
 
     fun setMode(m: Int) { wantMode = m }
